@@ -244,6 +244,7 @@ final class LiveMeetingCaptionService: NSObject {
     var audioSource: AudioInputSource = .systemAudio
     var recordVideoEnabled: Bool = false
     var recordingScope: RecordingScope = .fullScreen
+    var preferredDisplayID: CGDirectDisplayID?
     var excludedWindowNumbers: [CGWindowID] = []
 
     static func fetchAvailableWindows(completion: @escaping ([WindowCandidate]) -> Void) {
@@ -577,32 +578,48 @@ final class LiveMeetingCaptionService: NSObject {
                 case .region(let cocoaRect, let displayID) where self.recordVideoEnabled:
                     let display = content.displays.first(where: { $0.displayID == displayID }) ?? defaultDisplay
                     let targetScreen = NSScreen.screens.first(where: {
-                        ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID) == display.displayID
+                        (($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value) == display.displayID
                     }) ?? NSScreen.main
                     let screenFrame = targetScreen?.frame ?? CGRect(x: 0, y: 0, width: CGFloat(display.width), height: CGFloat(display.height))
                     let scale = targetScreen?.backingScaleFactor ?? 2.0
 
-                    // Convert Cocoa bottom-left rect to display top-left coordinates (points)
+                    // Convert Cocoa bottom-left rect to display top-left logical points
                     let relX = max(0, cocoaRect.origin.x - screenFrame.origin.x)
                     let relYFromTop = max(0, screenFrame.maxY - cocoaRect.maxY)
-                    let clampedW = min(cocoaRect.width, screenFrame.width - relX)
-                    let clampedH = min(cocoaRect.height, screenFrame.height - relYFromTop)
+                    let clampedW = max(60, min(cocoaRect.width, CGFloat(display.width) - relX))
+                    let clampedH = max(60, min(cocoaRect.height, CGFloat(display.height) - relYFromTop))
 
                     filter = SCContentFilter(display: display, excludingWindows: excludedSCWindows)
-                    config.sourceRect = CGRect(x: relX, y: relYFromTop, width: clampedW, height: clampedH)
                     let rawW = max(160, Int(clampedW * scale))
                     let rawH = max(160, Int(clampedH * scale))
-                    config.width = (rawW / 2) * 2
-                    config.height = (rawH / 2) * 2
+                    let evenW = (rawW / 2) * 2
+                    let evenH = (rawH / 2) * 2
+                    config.sourceRect = CGRect(x: relX, y: relYFromTop, width: clampedW, height: clampedH)
+                    config.width = evenW
+                    config.height = evenH
+                    config.scalesToFit = true
+                    config.preservesAspectRatio = true
+                    config.destinationRect = CGRect(x: 0, y: 0, width: evenW, height: evenH)
                     config.minimumFrameInterval = CMTime(value: 1, timescale: 30)
                     config.showsCursor = true
                     scopeDesc = "区域(\(Int(clampedW))×\(Int(clampedH)))"
 
                 default:
-                    filter = SCContentFilter(display: defaultDisplay, excludingWindows: excludedSCWindows)
+                    let targetDisplay = (self.preferredDisplayID.flatMap { pid in
+                        content.displays.first(where: { $0.displayID == pid })
+                    }) ?? defaultDisplay
+                    filter = SCContentFilter(display: targetDisplay, excludingWindows: excludedSCWindows)
                     if self.recordVideoEnabled {
-                        config.width = (Int(defaultDisplay.width) / 2) * 2
-                        config.height = (Int(defaultDisplay.height) / 2) * 2
+                        let targetScreen = NSScreen.screens.first(where: {
+                            (($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value) == targetDisplay.displayID
+                        })
+                        let scale = targetScreen?.backingScaleFactor ?? 1.0
+                        let evenW = (Int(CGFloat(targetDisplay.width) * scale) / 2) * 2
+                        let evenH = (Int(CGFloat(targetDisplay.height) * scale) / 2) * 2
+                        config.width = evenW
+                        config.height = evenH
+                        config.scalesToFit = true
+                        config.preservesAspectRatio = true
                         config.minimumFrameInterval = CMTime(value: 1, timescale: 30)
                         config.showsCursor = true
                     } else {

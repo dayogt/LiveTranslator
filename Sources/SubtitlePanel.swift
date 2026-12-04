@@ -6,44 +6,15 @@ enum SubtitleDisplayMode: String, CaseIterable {
     case originalOnly = "仅原文"
 }
 
-private final class HoverContainerView: NSView {
-    var onHoverChanged: ((Bool) -> Void)?
-    private var trackingArea: NSTrackingArea?
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let existing = trackingArea {
-            removeTrackingArea(existing)
-        }
-        let area = NSTrackingArea(
-            rect: bounds,
-            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        )
-        addTrackingArea(area)
-        trackingArea = area
-    }
-
-    override func mouseEntered(with event: NSEvent) {
-        onHoverChanged?(true)
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        onHoverChanged?(false)
-    }
-}
-
 final class SubtitleOverlayController: NSObject {
-    let panel: KeyablePanel
+    /// Window 1: Always-visible floating Control Bar — strictly invisible in recordings (sharingType = .none + excluded).
+    let controlPanel: KeyablePanel
+    /// Window 2: Pure translucent Subtitle Bar — zero buttons; optionally burned into video or kept eye-only.
+    let subtitlePanel: KeyablePanel
+
     private let service = LiveMeetingCaptionService()
     private let regionSelector = RegionSelectorOverlay()
     private var borderWindow: RecordingBorderWindow?
-
-    private let container = HoverContainerView()
-    private var controlsRow = NSStackView()
-    private var controlsRow2 = NSStackView()
-    private var statusRow = NSStackView()
 
     private let sourcePopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let spokenPopup = NSPopUpButton(frame: .zero, pullsDown: false)
@@ -52,14 +23,14 @@ final class SubtitleOverlayController: NSObject {
     private let displayModePopup = NSPopUpButton(frame: .zero, pullsDown: false)
 
     private let scopeButton = NSButton()
-    private let recordCheckbox = NSButton(checkboxWithTitle: "录视频", target: nil, action: nil)
-    private let subtitleOnlyCheckbox = NSButton(checkboxWithTitle: "仅显示字幕", target: nil, action: nil)
+    private let recordCheckbox = NSButton(checkboxWithTitle: "录视频(.mp4)", target: nil, action: nil)
+    private let burnSubtitleCheckbox = NSButton(checkboxWithTitle: "字幕录进视频", target: nil, action: nil)
     private let toggleButton = NSButton()
     private let folderButton = NSButton()
     private let copyButton = NSButton()
     private let closeButton = NSButton()
 
-    private let statusLabel = NSTextField(labelWithString: "原生内录就绪：支持全屏/框选/单窗口后台录制 + 实时双语或单语字幕")
+    private let statusLabel = NSTextField(labelWithString: "控制条永久悬浮且不被录屏 · 支持多屏框选/单窗口后台录制/双语字幕")
     private let sysMeterLabel = NSTextField(labelWithString: "内录")
     private let sysMeter = NSLevelIndicator()
     private let micMeterLabel = NSTextField(labelWithString: "麦")
@@ -69,60 +40,106 @@ final class SubtitleOverlayController: NSObject {
     private let translatedLabel = NSTextField(wrappingLabelWithString: "实时双语字幕将显示在这里…")
 
     private var displayMode: SubtitleDisplayMode = .bilingual
-    private var subtitleOnlyMode: Bool = true
-    private var isHovering: Bool = true
+    private var burnSubtitlesIntoVideo: Bool = true
     private var currentRegionRect: CGRect?
 
     override init() {
-        let width: CGFloat = 860
-        let height: CGFloat = 205
-        let screenFrame = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let originX = screenFrame.midX - width / 2
-        let originY = screenFrame.minY + 38
+        let activeScreen = Self.screenAtCursor() ?? NSScreen.main
+        let vf = activeScreen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
 
-        self.panel = KeyablePanel(
-            contentRect: NSRect(x: originX, y: originY, width: width, height: height),
+        let ctrlW: CGFloat = 840
+        let ctrlH: CGFloat = 102
+        let ctrlRect = NSRect(
+            x: vf.midX - ctrlW / 2,
+            y: vf.maxY - ctrlH - 18,
+            width: ctrlW,
+            height: ctrlH
+        )
+        self.controlPanel = KeyablePanel(
+            contentRect: ctrlRect,
+            styleMask: [.titled, .nonactivatingPanel, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+
+        let subW: CGFloat = 780
+        let subH: CGFloat = 96
+        let subRect = NSRect(
+            x: vf.midX - subW / 2,
+            y: vf.minY + 42,
+            width: subW,
+            height: subH
+        )
+        self.subtitlePanel = KeyablePanel(
+            contentRect: subRect,
             styleMask: [.titled, .nonactivatingPanel, .fullSizeContentView, .resizable],
             backing: .buffered,
             defer: false
         )
+
         super.init()
-        setupPanel()
-        setupUI()
+        setupPanels()
+        setupControlUI()
+        setupSubtitleUI()
         bindService()
     }
 
-    private func setupPanel() {
-        panel.titleVisibility = .hidden
-        panel.titlebarAppearsTransparent = true
-        panel.isMovableByWindowBackground = true
-        panel.level = .floating
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.hasShadow = true
-        panel.minSize = NSSize(width: 560, height: 90)
-        panel.standardWindowButton(.closeButton)?.isHidden = true
-        panel.standardWindowButton(.miniaturizeButton)?.isHidden = true
-        panel.standardWindowButton(.zoomButton)?.isHidden = true
+    private static func screenAtCursor() -> NSScreen? {
+        let loc = NSEvent.mouseLocation
+        return NSScreen.screens.first(where: { NSMouseInRect(loc, $0.frame, false) })
     }
 
-    private func setupUI() {
-        container.frame = panel.contentView!.bounds
+    private static func displayID(for screen: NSScreen?) -> CGDirectDisplayID {
+        if let screen = screen,
+           let num = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber {
+            return CGDirectDisplayID(num.uint32Value)
+        }
+        return CGMainDisplayID()
+    }
+
+    private func setupPanels() {
+        // Control Bar: always visible on screen, NEVER captured in screen recording!
+        controlPanel.titleVisibility = .hidden
+        controlPanel.titlebarAppearsTransparent = true
+        controlPanel.isMovableByWindowBackground = true
+        controlPanel.level = .floating
+        controlPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        controlPanel.isOpaque = false
+        controlPanel.backgroundColor = .clear
+        controlPanel.hasShadow = true
+        controlPanel.sharingType = .none
+        controlPanel.standardWindowButton(.closeButton)?.isHidden = true
+        controlPanel.standardWindowButton(.miniaturizeButton)?.isHidden = true
+        controlPanel.standardWindowButton(.zoomButton)?.isHidden = true
+
+        // Pure Subtitle Bar: clean floating text only
+        subtitlePanel.titleVisibility = .hidden
+        subtitlePanel.titlebarAppearsTransparent = true
+        subtitlePanel.isMovableByWindowBackground = true
+        subtitlePanel.level = .floating
+        subtitlePanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        subtitlePanel.isOpaque = false
+        subtitlePanel.backgroundColor = .clear
+        subtitlePanel.hasShadow = true
+        subtitlePanel.minSize = NSSize(width: 360, height: 64)
+        subtitlePanel.sharingType = burnSubtitlesIntoVideo ? .readOnly : .none
+        subtitlePanel.standardWindowButton(.closeButton)?.isHidden = true
+        subtitlePanel.standardWindowButton(.miniaturizeButton)?.isHidden = true
+        subtitlePanel.standardWindowButton(.zoomButton)?.isHidden = true
+    }
+
+    private func setupControlUI() {
+        let container = NSView(frame: controlPanel.contentView!.bounds)
         container.autoresizingMask = [.width, .height]
         container.wantsLayer = true
-        container.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.78).cgColor
-        container.layer?.cornerRadius = 14
+        container.layer?.backgroundColor = NSColor(calibratedWhite: 0.10, alpha: 0.90).cgColor
+        container.layer?.cornerRadius = 12
         container.layer?.masksToBounds = true
         container.layer?.borderWidth = 0.8
-        container.layer?.borderColor = NSColor.white.withAlphaComponent(0.20).cgColor
-        container.onHoverChanged = { [weak self] hovering in
-            self?.isHovering = hovering
-            self?.applyChromeVisibility()
-        }
-        panel.contentView = container
+        container.layer?.borderColor = NSColor.white.withAlphaComponent(0.22).cgColor
+        controlPanel.contentView = container
 
-        // Row 1: Audio Source + Spoken -> Target + Display Mode
+        // Row 1: Audio Source + Spoken -> Target + Display Mode + Close
         sourcePopup.controlSize = .small
         sourcePopup.font = NSFont.systemFont(ofSize: 11, weight: .medium)
         for src in AudioInputSource.allCases {
@@ -177,7 +194,7 @@ final class SubtitleOverlayController: NSObject {
         closeButton.target = self
         closeButton.action = #selector(didTapClose)
 
-        // Row 2: Recording Scope + Record Video + Subtitle Only + Start/Stop + Folder + Copy
+        // Row 2: Scope + Record Video + Burn Subtitles + Start/Stop + Folder + Copy
         scopeButton.title = "范围: 全屏 ▾"
         scopeButton.bezelStyle = .rounded
         scopeButton.controlSize = .small
@@ -195,15 +212,16 @@ final class SubtitleOverlayController: NSObject {
         recordCheckbox.action = #selector(didToggleRecordVideo)
         service.recordVideoEnabled = false
 
-        subtitleOnlyCheckbox.controlSize = .small
-        subtitleOnlyCheckbox.state = .on
-        subtitleOnlyCheckbox.attributedTitle = NSAttributedString(
-            string: "仅显示字幕",
+        burnSubtitleCheckbox.controlSize = .small
+        burnSubtitleCheckbox.state = .on
+        burnSubtitleCheckbox.attributedTitle = NSAttributedString(
+            string: "字幕录进视频",
             attributes: [.foregroundColor: NSColor.white, .font: NSFont.systemFont(ofSize: 11, weight: .medium)]
         )
-        subtitleOnlyCheckbox.toolTip = "开启后鼠标移开自动隐藏工具栏，仅留纯净字幕"
-        subtitleOnlyCheckbox.target = self
-        subtitleOnlyCheckbox.action = #selector(didToggleSubtitleOnly)
+        burnSubtitleCheckbox.toolTip = "勾选=纯净字幕条录进MP4；取消=仅屏幕可见，MP4无字幕（仅存外挂.srt）"
+        burnSubtitleCheckbox.target = self
+        burnSubtitleCheckbox.action = #selector(didToggleBurnSubtitle)
+        burnSubtitlesIntoVideo = true
 
         toggleButton.title = "▶ 开始实时字幕"
         toggleButton.bezelStyle = .rounded
@@ -238,9 +256,66 @@ final class SubtitleOverlayController: NSObject {
         micMeterLabel.font = NSFont.systemFont(ofSize: 10, weight: .medium)
         micMeterLabel.textColor = NSColor.white.withAlphaComponent(0.65)
 
-        // Subtitle Lines
-        originalLabel.font = NSFont.systemFont(ofSize: 14.5, weight: .regular)
-        originalLabel.textColor = NSColor.white.withAlphaComponent(0.78)
+        let row1 = NSStackView(views: [
+            sourcePopup, spokenPopup, arrowLabel, targetPopup, displayModePopup, NSView(), closeButton
+        ])
+        row1.orientation = .horizontal
+        row1.alignment = .centerY
+        row1.spacing = 6
+
+        let row2 = NSStackView(views: [
+            scopeButton, recordCheckbox, burnSubtitleCheckbox, NSView(), toggleButton, folderButton, copyButton
+        ])
+        row2.orientation = .horizontal
+        row2.alignment = .centerY
+        row2.spacing = 6
+
+        let row3 = NSStackView(views: [
+            statusLabel, NSView(),
+            sysMeterLabel, sysMeter,
+            micMeterLabel, micMeter
+        ])
+        row3.orientation = .horizontal
+        row3.alignment = .centerY
+        row3.spacing = 6
+
+        let stack = NSStackView(views: [row1, row2, row3])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 6
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(stack)
+
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: container.topAnchor, constant: 10),
+            stack.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 14),
+            stack.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -14),
+            stack.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -8),
+
+            row1.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            row2.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            row3.widthAnchor.constraint(equalTo: stack.widthAnchor),
+
+            sysMeter.widthAnchor.constraint(equalToConstant: 56),
+            sysMeter.heightAnchor.constraint(equalToConstant: 10),
+            micMeter.widthAnchor.constraint(equalToConstant: 56),
+            micMeter.heightAnchor.constraint(equalToConstant: 10)
+        ])
+    }
+
+    private func setupSubtitleUI() {
+        let container = NSView(frame: subtitlePanel.contentView!.bounds)
+        container.autoresizingMask = [.width, .height]
+        container.wantsLayer = true
+        container.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.62).cgColor
+        container.layer?.cornerRadius = 12
+        container.layer?.masksToBounds = true
+        container.layer?.borderWidth = 0.6
+        container.layer?.borderColor = NSColor.white.withAlphaComponent(0.12).cgColor
+        subtitlePanel.contentView = container
+
+        originalLabel.font = NSFont.systemFont(ofSize: 15, weight: .regular)
+        originalLabel.textColor = NSColor.white.withAlphaComponent(0.82)
         originalLabel.maximumNumberOfLines = 2
         originalLabel.lineBreakMode = .byTruncatingHead
         originalLabel.isSelectable = true
@@ -251,53 +326,20 @@ final class SubtitleOverlayController: NSObject {
         translatedLabel.lineBreakMode = .byTruncatingHead
         translatedLabel.isSelectable = true
 
-        controlsRow = NSStackView(views: [
-            sourcePopup, spokenPopup, arrowLabel, targetPopup, displayModePopup, NSView(), closeButton
-        ])
-        controlsRow.orientation = .horizontal
-        controlsRow.alignment = .centerY
-        controlsRow.spacing = 6
-
-        controlsRow2 = NSStackView(views: [
-            scopeButton, recordCheckbox, subtitleOnlyCheckbox, NSView(), toggleButton, folderButton, copyButton
-        ])
-        controlsRow2.orientation = .horizontal
-        controlsRow2.alignment = .centerY
-        controlsRow2.spacing = 6
-
-        statusRow = NSStackView(views: [
-            statusLabel, NSView(),
-            sysMeterLabel, sysMeter,
-            micMeterLabel, micMeter
-        ])
-        statusRow.orientation = .horizontal
-        statusRow.alignment = .centerY
-        statusRow.spacing = 6
-
-        let mainStack = NSStackView(views: [controlsRow, controlsRow2, statusRow, originalLabel, translatedLabel])
-        mainStack.orientation = .vertical
-        mainStack.alignment = .leading
-        mainStack.spacing = 6
-        mainStack.translatesAutoresizingMaskIntoConstraints = false
-
-        container.addSubview(mainStack)
+        let stack = NSStackView(views: [originalLabel, translatedLabel])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 4
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(stack)
 
         NSLayoutConstraint.activate([
-            mainStack.topAnchor.constraint(equalTo: container.topAnchor, constant: 10),
-            mainStack.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 16),
-            mainStack.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -16),
-            mainStack.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -10),
-
-            controlsRow.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
-            controlsRow2.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
-            statusRow.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
-            originalLabel.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
-            translatedLabel.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
-
-            sysMeter.widthAnchor.constraint(equalToConstant: 56),
-            sysMeter.heightAnchor.constraint(equalToConstant: 10),
-            micMeter.widthAnchor.constraint(equalToConstant: 56),
-            micMeter.heightAnchor.constraint(equalToConstant: 10)
+            stack.topAnchor.constraint(equalTo: container.topAnchor, constant: 10),
+            stack.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 16),
+            stack.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -16),
+            stack.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -10),
+            originalLabel.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            translatedLabel.widthAnchor.constraint(equalTo: stack.widthAnchor)
         ])
 
         applyDisplayMode()
@@ -318,14 +360,13 @@ final class SubtitleOverlayController: NSObject {
             self.statusLabel.stringValue = text
             self.statusLabel.textColor = running
                 ? (self.service.recordVideoEnabled ? .systemRed : .systemGreen)
-                : NSColor.white.withAlphaComponent(0.65)
+                : NSColor.white.withAlphaComponent(0.70)
             self.toggleButton.title = running ? "⏹ 停止" : (self.service.recordVideoEnabled ? "● 开始录制/翻译" : "▶ 开始实时字幕")
             self.recordCheckbox.isEnabled = !running
             self.scopeButton.isEnabled = !running
             if !running {
                 self.hideBorderWindow()
             }
-            self.applyChromeVisibility()
         }
 
         service.onPendingSaveDecision = { [weak self] pending in
@@ -370,47 +411,67 @@ final class SubtitleOverlayController: NSObject {
     }
 
     func toggleWindow() {
-        if panel.isVisible {
+        if controlPanel.isVisible {
             service.stop()
             hideBorderWindow()
-            panel.orderOut(nil)
+            controlPanel.orderOut(nil)
+            subtitlePanel.orderOut(nil)
         } else {
             show()
         }
     }
 
     func show() {
-        panel.orderFrontRegardless()
+        // Place both panels cleanly on the screen where the mouse currently is (supports external displays!)
+        if let screen = Self.screenAtCursor() {
+            let vf = screen.visibleFrame
+            let ctrlSize = controlPanel.frame.size
+            let subSize = subtitlePanel.frame.size
+            controlPanel.setFrameOrigin(NSPoint(
+                x: vf.midX - ctrlSize.width / 2,
+                y: vf.maxY - ctrlSize.height - 18
+            ))
+            if currentRegionRect == nil {
+                subtitlePanel.setFrameOrigin(NSPoint(
+                    x: vf.midX - subSize.width / 2,
+                    y: vf.minY + 42
+                ))
+            }
+        }
+        controlPanel.orderFrontRegardless()
+        subtitlePanel.orderFrontRegardless()
     }
 
-    // MARK: - Display Mode & Clean Subtitle-Only Hover Mode
+    // MARK: - Display Mode & Recording Exclusions
 
     private func applyDisplayMode() {
         switch displayMode {
         case .bilingual:
             originalLabel.isHidden = false
             translatedLabel.isHidden = false
-            originalLabel.font = NSFont.systemFont(ofSize: 14.5, weight: .regular)
-            originalLabel.textColor = NSColor.white.withAlphaComponent(0.78)
+            originalLabel.font = NSFont.systemFont(ofSize: 15, weight: .regular)
+            originalLabel.textColor = NSColor.white.withAlphaComponent(0.82)
         case .targetOnly:
             originalLabel.isHidden = true
             translatedLabel.isHidden = false
         case .originalOnly:
             originalLabel.isHidden = false
             translatedLabel.isHidden = true
-            originalLabel.font = NSFont.systemFont(ofSize: 20, weight: .semibold)
+            originalLabel.font = NSFont.systemFont(ofSize: 21, weight: .semibold)
             originalLabel.textColor = NSColor(calibratedRed: 1.0, green: 0.96, blue: 0.78, alpha: 1.0)
         }
     }
 
-    private func applyChromeVisibility() {
-        // Only auto-hide toolbar while actively running so the user NEVER loses the Start/Control UI when idle!
-        let hideControls = service.isRunning && subtitleOnlyMode && !isHovering
-        controlsRow.isHidden = hideControls
-        controlsRow2.isHidden = hideControls
-        statusRow.isHidden = hideControls
-        container.layer?.backgroundColor = NSColor.black.withAlphaComponent(hideControls ? 0.56 : 0.80).cgColor
-        container.layer?.borderColor = NSColor.white.withAlphaComponent(hideControls ? 0.08 : 0.22).cgColor
+    private func syncExcludedWindows() {
+        var excluded: [CGWindowID] = [CGWindowID(controlPanel.windowNumber)]
+        if let bw = borderWindow {
+            excluded.append(CGWindowID(bw.windowNumber))
+        }
+        if !burnSubtitlesIntoVideo {
+            excluded.append(CGWindowID(subtitlePanel.windowNumber))
+        }
+        service.excludedWindowNumbers = excluded
+        service.preferredDisplayID = Self.displayID(for: controlPanel.screen ?? NSScreen.main)
     }
 
     // MARK: - Recording Scope Picker (Full Screen / Custom Region / Single Window Background)
@@ -418,11 +479,11 @@ final class SubtitleOverlayController: NSObject {
     @objc private func didTapScopeButton(_ sender: NSButton) {
         let menu = NSMenu()
 
-        let fullItem = NSMenuItem(title: "全屏录制", action: #selector(selectFullScreenScope), keyEquivalent: "")
+        let fullItem = NSMenuItem(title: "全屏录制（当前控制条所在屏幕）", action: #selector(selectFullScreenScope), keyEquivalent: "")
         fullItem.target = self
         menu.addItem(fullItem)
 
-        let regionItem = NSMenuItem(title: "框选区域录制…（拖拽画框）", action: #selector(selectRegionScope), keyEquivalent: "")
+        let regionItem = NSMenuItem(title: "框选区域录制…（支持外接屏拖拽画框）", action: #selector(selectRegionScope), keyEquivalent: "")
         regionItem.target = self
         menu.addItem(regionItem)
 
@@ -457,64 +518,80 @@ final class SubtitleOverlayController: NSObject {
 
     @objc private func selectFullScreenScope() {
         currentRegionRect = nil
+        hideBorderWindow()
         service.recordingScope = .fullScreen
         scopeButton.title = "范围: 全屏 ▾"
-        statusLabel.stringValue = "已切换为全屏录制"
+        statusLabel.stringValue = "已切换为全屏录制（自动跟随控制条所在屏幕）"
     }
 
     @objc private func selectRegionScope() {
-        panel.orderOut(nil)
+        // Temporarily hide subtitle bar while dragging; keep control bar ready to pop right back on the chosen screen
+        subtitlePanel.orderOut(nil)
+        controlPanel.orderOut(nil)
+
         regionSelector.selectRegion { [weak self] rect, screen in
             guard let self = self else { return }
-            self.isHovering = true
-            self.applyChromeVisibility()
+
+            if let rect = rect, let screen = screen {
+                let dispID = Self.displayID(for: screen)
+                self.currentRegionRect = rect
+                self.service.recordingScope = .region(rect: rect, displayID: dispID)
+                self.service.preferredDisplayID = dispID
+                self.scopeButton.title = "范围: \(Int(rect.width))×\(Int(rect.height)) ▾"
+                self.statusLabel.stringValue = "已框选区域 \(Int(rect.width))×\(Int(rect.height))（控制条不会被录进画面），点开始即可"
+
+                // Place Control Bar cleanly at the top-center of the EXACT screen where the user dragged!
+                let vf = screen.visibleFrame
+                let ctrlSize = self.controlPanel.frame.size
+                let ctrlX = max(vf.minX + 12, min(vf.midX - ctrlSize.width / 2, vf.maxX - ctrlSize.width - 12))
+                let ctrlY = vf.maxY - ctrlSize.height - 14
+                self.controlPanel.setFrameOrigin(NSPoint(x: ctrlX, y: ctrlY))
+
+                // Place Pure Subtitle Bar cleanly inside the bottom of the dragged region
+                let subW = min(max(360, rect.width - 20), rect.width)
+                let subH = self.subtitlePanel.frame.height
+                let subX = rect.midX - subW / 2
+                let subY = max(vf.minY + 8, rect.minY + 10)
+                self.subtitlePanel.setFrame(NSRect(x: subX, y: subY, width: subW, height: subH), display: true, animate: false)
+
+                // Show preview red dashed border around the selected region
+                self.showBorderWindowIfNeeded(forcePreview: true)
+            }
+
+            // Always bring BOTH windows back to front immediately on the active screen!
             NSApp.activate(ignoringOtherApps: true)
-            self.panel.makeKeyAndOrderFront(nil)
-
-            guard let rect = rect, let screen = screen else { return }
-            let displayID = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID) ?? CGMainDisplayID()
-            self.currentRegionRect = rect
-            self.service.recordingScope = .region(rect: rect, displayID: displayID)
-            self.scopeButton.title = "范围: \(Int(rect.width))×\(Int(rect.height)) ▾"
-            self.statusLabel.stringValue = "已框选区域 \(Int(rect.width))×\(Int(rect.height))，点击右侧开始录制/翻译"
-
-            // Center subtitle bar near the bottom of the selected region, clamped safely inside visible screen
-            let vf = screen.visibleFrame
-            let barW = min(vf.width - 24, max(self.panel.minSize.width, min(860, rect.width - 16)))
-            let barH = max(185, self.panel.frame.height)
-            let rawX = rect.midX - barW / 2
-            let rawY = rect.minY + 12
-            let barX = max(vf.minX + 12, min(rawX, vf.maxX - barW - 12))
-            let barY = max(vf.minY + 12, min(rawY, vf.maxY - barH - 12))
-            self.panel.setFrame(NSRect(x: barX, y: barY, width: barW, height: barH), display: true, animate: true)
+            self.subtitlePanel.orderFrontRegardless()
+            self.controlPanel.makeKeyAndOrderFront(nil)
         }
     }
 
     @objc private func selectSingleWindowScope(_ sender: NSMenuItem) {
         guard let win = sender.representedObject as? WindowCandidate else { return }
         currentRegionRect = nil
+        hideBorderWindow()
         service.recordingScope = .singleWindow(windowID: win.windowID, title: win.displayLabel)
         let short = win.appName.count > 10 ? String(win.appName.prefix(10)) + "…" : win.appName
         scopeButton.title = "窗口: \(short) ▾"
-        statusLabel.stringValue = "已选单窗口后台录制：\(win.displayLabel)（即使切到别的软件也会持续录此窗口）"
+        statusLabel.stringValue = "已选单窗口后台录制：\(win.displayLabel)"
     }
 
-    private func showBorderWindowIfNeeded() {
+    private func showBorderWindowIfNeeded(forcePreview: Bool = false) {
         hideBorderWindow()
-        guard service.recordVideoEnabled, let rect = currentRegionRect else {
-            service.excludedWindowNumbers = []
+        guard (forcePreview || service.recordVideoEnabled), let rect = currentRegionRect else {
+            syncExcludedWindows()
             return
         }
         let bw = RecordingBorderWindow(regionRect: rect)
+        bw.sharingType = .none
         bw.orderFrontRegardless()
         borderWindow = bw
-        service.excludedWindowNumbers = [CGWindowID(bw.windowNumber)]
+        syncExcludedWindows()
     }
 
     private func hideBorderWindow() {
         borderWindow?.orderOut(nil)
         borderWindow = nil
-        service.excludedWindowNumbers = []
+        syncExcludedWindows()
     }
 
     // MARK: - Actions
@@ -526,9 +603,10 @@ final class SubtitleOverlayController: NSObject {
         applyDisplayMode()
     }
 
-    @objc private func didToggleSubtitleOnly() {
-        subtitleOnlyMode = (subtitleOnlyCheckbox.state == .on)
-        applyChromeVisibility()
+    @objc private func didToggleBurnSubtitle() {
+        burnSubtitlesIntoVideo = (burnSubtitleCheckbox.state == .on)
+        subtitlePanel.sharingType = burnSubtitlesIntoVideo ? .readOnly : .none
+        syncExcludedWindows()
     }
 
     @objc private func didToggleRecordVideo() {
@@ -545,6 +623,7 @@ final class SubtitleOverlayController: NSObject {
             originalLabel.stringValue = ""
             translatedLabel.stringValue = "正在监听声音…"
             showBorderWindowIfNeeded()
+            syncExcludedWindows()
             service.start()
         }
     }
@@ -557,6 +636,7 @@ final class SubtitleOverlayController: NSObject {
         service.audioSource = src
         if wasRunning {
             showBorderWindowIfNeeded()
+            syncExcludedWindows()
             service.start()
         }
     }
@@ -569,6 +649,7 @@ final class SubtitleOverlayController: NSObject {
         service.spokenLanguage = lang
         if wasRunning {
             showBorderWindowIfNeeded()
+            syncExcludedWindows()
             service.start()
         }
     }
@@ -652,6 +733,7 @@ final class SubtitleOverlayController: NSObject {
     @objc private func didTapClose() {
         service.stop()
         hideBorderWindow()
-        panel.orderOut(nil)
+        controlPanel.orderOut(nil)
+        subtitlePanel.orderOut(nil)
     }
 }

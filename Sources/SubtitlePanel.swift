@@ -537,8 +537,16 @@ final class SubtitleOverlayController: NSObject {
                 self.currentRegionRect = rect
                 self.service.recordingScope = .region(rect: rect, displayID: dispID)
                 self.service.preferredDisplayID = dispID
+
+                // Auto-enable MP4 recording when user explicitly drags a capture region
+                self.recordCheckbox.state = .on
+                self.service.recordVideoEnabled = true
+                if !self.service.isRunning {
+                    self.toggleButton.title = "● 开始录制/翻译"
+                }
+
                 self.scopeButton.title = "范围: \(Int(rect.width))×\(Int(rect.height)) ▾"
-                self.statusLabel.stringValue = "已框选区域 \(Int(rect.width))×\(Int(rect.height))（控制条不会被录进画面），点开始即可"
+                self.statusLabel.stringValue = "已框选区域 \(Int(rect.width))×\(Int(rect.height))（已自动勾选录视频），点「开始录制/翻译」即可"
 
                 // Place Control Bar cleanly at the top-center of the EXACT screen where the user dragged!
                 let vf = screen.visibleFrame
@@ -556,6 +564,8 @@ final class SubtitleOverlayController: NSObject {
 
                 // Show preview red dashed border around the selected region
                 self.showBorderWindowIfNeeded(forcePreview: true)
+            } else {
+                self.statusLabel.stringValue = "已取消框选（或选区小于 60×60），仍保持当前范围"
             }
 
             // Always bring BOTH windows back to front immediately on the active screen!

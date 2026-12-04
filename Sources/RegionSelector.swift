@@ -1,25 +1,42 @@
 import Cocoa
 
+/// Borderless window that can become key and is NEVER clamped back to the main screen on multi-monitor setups.
+private final class UnconstrainedOverlayWindow: NSWindow {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { true }
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        frameRect
+    }
+}
+
 /// Full-screen translucent overlay for dragging a custom recording rectangle (in Cocoa screen coordinates).
 final class RegionSelectorOverlay: NSObject {
     private var windows: [NSWindow] = []
     private var completion: ((CGRect?, NSScreen?) -> Void)?
+    private var cursorPushed = false
 
     func selectRegion(completion: @escaping (CGRect?, NSScreen?) -> Void) {
-        self.completion = completion
         closeAll()
+        self.completion = completion
+
+        let cursorLoc = NSEvent.mouseLocation
+        var keyWindowCandidate: NSWindow?
 
         for screen in NSScreen.screens {
-            let win = NSWindow(
-                contentRect: screen.frame,
+            let win = UnconstrainedOverlayWindow(
+                contentRect: NSRect(origin: .zero, size: screen.frame.size),
                 styleMask: [.borderless],
                 backing: .buffered,
-                defer: false
+                defer: false,
+                screen: screen
             )
+            win.setFrame(screen.frame, display: true)
             win.level = .screenSaver
             win.isOpaque = false
             win.backgroundColor = .clear
             win.ignoresMouseEvents = false
+            win.acceptsMouseMovedEvents = true
+            win.sharingType = .none
             win.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
 
             let view = RegionSelectionView(frame: NSRect(origin: .zero, size: screen.frame.size))
@@ -49,15 +66,25 @@ final class RegionSelectorOverlay: NSObject {
             }
 
             win.contentView = view
-            win.makeKeyAndOrderFront(nil)
+            win.orderFrontRegardless()
+            if NSMouseInRect(cursorLoc, screen.frame, false) {
+                keyWindowCandidate = win
+            }
             windows.append(win)
         }
         NSApp.activate(ignoringOtherApps: true)
-        NSCursor.crosshair.push()
+        (keyWindowCandidate ?? windows.first)?.makeKeyAndOrderFront(nil)
+        if !cursorPushed {
+            NSCursor.crosshair.push()
+            cursorPushed = true
+        }
     }
 
     private func closeAll() {
-        NSCursor.pop()
+        if cursorPushed {
+            NSCursor.pop()
+            cursorPushed = false
+        }
         for w in windows {
             w.orderOut(nil)
         }
@@ -74,6 +101,7 @@ private final class RegionSelectionView: NSView {
     private var currentPoint: NSPoint?
 
     override var acceptsFirstResponder: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func keyDown(with event: NSEvent) {
         if event.keyCode == 53 { // Escape
@@ -165,6 +193,10 @@ private final class RegionSelectionView: NSView {
 
 /// Click-through dashed red border shown outside the recording region during capture (excluded from MP4).
 final class RecordingBorderWindow: NSWindow {
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        frameRect
+    }
+
     init(regionRect: CGRect) {
         let padded = regionRect.insetBy(dx: -3, dy: -3)
         super.init(
@@ -173,11 +205,13 @@ final class RecordingBorderWindow: NSWindow {
             backing: .buffered,
             defer: false
         )
+        self.setFrame(padded, display: true)
         self.level = .floating
         self.isOpaque = false
         self.backgroundColor = .clear
         self.ignoresMouseEvents = true
         self.hasShadow = false
+        self.sharingType = .none
         self.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
 
         let view = BorderDrawView(frame: NSRect(origin: .zero, size: padded.size))

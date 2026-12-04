@@ -592,16 +592,23 @@ final class LiveMeetingCaptionService: NSObject {
                     filter = SCContentFilter(display: display, excludingWindows: excludedSCWindows)
                     let rawW = max(160, Int(clampedW * scale))
                     let rawH = max(160, Int(clampedH * scale))
-                    let evenW = (rawW / 2) * 2
-                    let evenH = (rawH / 2) * 2
-                    config.sourceRect = CGRect(x: relX, y: relYFromTop, width: clampedW, height: clampedH)
-                    config.width = evenW
-                    config.height = evenH
+                    // 16-pixel alignment for rock-solid H.264 hardware encoder compatibility
+                    let alignedW = max(160, (rawW / 16) * 16)
+                    let alignedH = max(160, (rawH / 16) * 16)
+                    let srcRect = CGRect(x: relX, y: relYFromTop, width: clampedW, height: clampedH)
+                    config.sourceRect = srcRect
+                    config.width = alignedW
+                    config.height = alignedH
                     config.scalesToFit = true
                     config.preservesAspectRatio = true
-                    config.destinationRect = CGRect(x: 0, y: 0, width: evenW, height: evenH)
                     config.minimumFrameInterval = CMTime(value: 1, timescale: 30)
                     config.showsCursor = true
+                    NSLog(
+                        "LiveTranslator: Region capture displayID=%u displaySize=%dx%d screenFrame=%@ cocoaRect=%@ sourceRect=%@ output=%dx%d scale=%.1f",
+                        display.displayID, display.width, display.height,
+                        NSStringFromRect(screenFrame), NSStringFromRect(cocoaRect),
+                        NSStringFromRect(srcRect), alignedW, alignedH, scale
+                    )
                     scopeDesc = "区域(\(Int(clampedW))×\(Int(clampedH)))"
 
                 default:

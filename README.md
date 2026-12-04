@@ -10,6 +10,10 @@ A lightweight (~2 MB), 100% native Swift **Universal Binary (Intel `x86_64` + Ap
 
 - **Global Selection Translation (`⌥⌘T`) / 全局划词翻译**
   - Grab selected text in any macOS app and show an instant frosted-glass floating translation near the cursor.
+- **Writing Proofread & AI Polish (`⌥⌘P`) / 写作拼写纠正与 AI 润色**
+  - Select text in any app and press `⌥⌘P` (or switch to `纠错润色` in the floating HUD) for instant spelling & grammar correction with **word-level diff highlighting** (red strikethrough / green additions), change notes, and **one-click Replace Selection (`替换原文`)**.
+  - **Free Out-of-the-Box**: Powered by LanguageTool public API with offline macOS `NSSpellChecker` fallback (zero API key required).
+  - **BYOK AI Deep Polish**: Configure **DeepSeek, Google Gemini, OpenAI, Local Ollama (free offline)**, or any OpenAI-compatible endpoint in Settings (`⚙️`) to unlock 5 writing styles: *Proofread*, *Business Email*, *Natural & Native*, *Concise*, and *Formal*.
 - **Multi-Language Screen OCR (`⌥⌘S`) / 截图 OCR 翻译**
   - Native interactive crosshair capture + Apple Vision OCR (`zh-Hans`, `zh-Hant`, `en-US`, `ja-JP`, `ko-KR`, `ru-RU`, `fr-FR`, `es-ES`, `pt-BR`, `de-DE`, etc.).
 - **Live Input Translator (`⌥⌘I`) / 实时输入翻译窗**
@@ -33,8 +37,10 @@ A lightweight (~2 MB), 100% native Swift **Universal Binary (Intel `x86_64` + Ap
 | :--- | :--- |
 | **`⌥⌘L`** | Toggle Video Meeting / Video Live Subtitles & Recorder |
 | **`⌥⌘T`** | Translate Selected Text (any app) |
+| **`⌥⌘P`** | Writing Proofread & AI Polish (any app) |
 | **`⌥⌘S`** | Interactive Screen Area OCR & Translate |
 | **`⌥⌘I`** | Open Live Input Translator Window |
+| **`⌘↵`** | Run Writing Polish / Re-translate in Floating HUD |
 | **`Esc`** | Close Floating Translation Popup |
 
 ---
@@ -80,6 +86,8 @@ Grant **LiveTranslator** in **System Settings → Privacy & Security**:
 │   ├── main.swift                      # App entry point
 │   ├── AppDelegate.swift               # Menu bar status item, global hotkeys, Login Item
 │   ├── TranslatorEngine.swift          # 16-language engine (Google Translate + MyMemory fallback)
+│   ├── WritingAssistantService.swift   # Free LanguageTool + NSSpellChecker + BYOK OpenAI-compatible polish & diff
+│   ├── AISettingsWindow.swift          # Native BYOK AI provider settings & connection tester
 │   ├── OCRService.swift                # Interactive screencapture + Apple Vision multi-lang OCR
 │   ├── HotKeyManager.swift             # Carbon RegisterEventHotKey global shortcut manager
 │   ├── FloatingPanel.swift             # Frosted-glass HUD for selection / OCR / live input

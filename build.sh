@@ -20,6 +20,8 @@ swift -module-cache-path /tmp/swift-module-cache "$SCRIPT_DIR/make_icon.swift" "
 
 SOURCES=(
   "$SCRIPT_DIR/Sources/TranslatorEngine.swift"
+  "$SCRIPT_DIR/Sources/WritingAssistantService.swift"
+  "$SCRIPT_DIR/Sources/AISettingsWindow.swift"
   "$SCRIPT_DIR/Sources/OCRService.swift"
   "$SCRIPT_DIR/Sources/HotKeyManager.swift"
   "$SCRIPT_DIR/Sources/FloatingPanel.swift"
@@ -81,9 +83,9 @@ cat > "$CONTENTS/Info.plist" << 'EOF'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.4.0</string>
+    <string>1.5.0</string>
     <key>CFBundleVersion</key>
-    <string>5</string>
+    <string>6</string>
     <key>LSMinimumSystemVersion</key>
     <string>15.0</string>
     <key>LSUIElement</key>

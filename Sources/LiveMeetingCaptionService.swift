@@ -10,6 +10,135 @@ enum AudioInputSource: String, CaseIterable {
     case microphone = "仅麦克风"
 }
 
+enum CaptureRecordMode: String, CaseIterable {
+    case subtitleOnly = "仅实时字幕"
+    case audioOnly = "仅录音 (.m4a)"
+    case videoAndAudio = "录视频 (.mp4)"
+}
+
+/// Lightweight native AAC (.m4a) recorder using AVAssetWriter (supports system audio, mic, or dual-track).
+final class AudioOnlyRecorder {
+    private let writer: AVAssetWriter
+    private let sysInput: AVAssetWriterInput?
+    private let micInput: AVAssetWriterInput?
+    private let queue = DispatchQueue(label: "com.local.LiveTranslator.m4aWriter", qos: .utility)
+    private var started = false
+    private var finished = false
+    private var lastSysPTS: CMTime = .invalid
+    private var lastMicPTS: CMTime = .invalid
+    let outputURL: URL
+
+    init?(outputURL: URL, recordSystem: Bool, recordMic: Bool) {
+        self.outputURL = outputURL
+        try? FileManager.default.removeItem(at: outputURL)
+        guard let writer = try? AVAssetWriter(outputURL: outputURL, fileType: .m4a) else {
+            return nil
+        }
+        self.writer = writer
+
+        let aacSettings: [String: Any] = [
+            AVFormatIDKey: kAudioFormatMPEG4AAC,
+            AVSampleRateKey: 48000,
+            AVNumberOfChannelsKey: 2,
+            AVEncoderBitRateKey: 128_000
+        ]
+
+        if recordSystem {
+            let input = AVAssetWriterInput(mediaType: .audio, outputSettings: aacSettings)
+            input.expectsMediaDataInRealTime = true
+            if writer.canAdd(input) {
+                writer.add(input)
+                self.sysInput = input
+            } else {
+                self.sysInput = nil
+            }
+        } else {
+            self.sysInput = nil
+        }
+
+        if recordMic {
+            let input = AVAssetWriterInput(mediaType: .audio, outputSettings: aacSettings)
+            input.expectsMediaDataInRealTime = true
+            if writer.canAdd(input) {
+                writer.add(input)
+                self.micInput = input
+            } else {
+                self.micInput = nil
+            }
+        } else {
+            self.micInput = nil
+        }
+
+        guard self.sysInput != nil || self.micInput != nil else { return nil }
+    }
+
+    func append(_ sampleBuffer: CMSampleBuffer, isSystem: Bool) {
+        guard CMSampleBufferDataIsReady(sampleBuffer) else { return }
+        let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+        guard pts.isValid && !pts.isIndefinite else { return }
+
+        queue.async { [weak self] in
+            guard let self = self, !self.finished else { return }
+            let targetInput = isSystem ? self.sysInput : self.micInput
+            guard let input = targetInput else { return }
+
+            if !self.started {
+                guard self.writer.startWriting() else {
+                    NSLog("LiveTranslator: M4A writer startWriting failed: %@", self.writer.error?.localizedDescription ?? "unknown")
+                    self.finished = true
+                    return
+                }
+                self.writer.startSession(atSourceTime: pts)
+                self.started = true
+            }
+
+            if isSystem {
+                if self.lastSysPTS.isValid && pts <= self.lastSysPTS { return }
+                self.lastSysPTS = pts
+            } else {
+                if self.lastMicPTS.isValid && pts <= self.lastMicPTS { return }
+                self.lastMicPTS = pts
+            }
+
+            if self.writer.status == .writing && input.isReadyForMoreMediaData {
+                input.append(sampleBuffer)
+            }
+        }
+    }
+
+    func finish(completion: @escaping (Bool) -> Void) {
+        queue.async { [weak self] in
+            guard let self = self else {
+                completion(false)
+                return
+            }
+            if self.finished {
+                completion(FileManager.default.fileExists(atPath: self.outputURL.path))
+                return
+            }
+            self.finished = true
+
+            guard self.started, self.writer.status == .writing else {
+                self.writer.cancelWriting()
+                try? FileManager.default.removeItem(at: self.outputURL)
+                completion(false)
+                return
+            }
+
+            self.sysInput?.markAsFinished()
+            self.micInput?.markAsFinished()
+            self.writer.finishWriting {
+                let ok = (self.writer.status == .completed) && FileManager.default.fileExists(atPath: self.outputURL.path)
+                if !ok {
+                    NSLog("LiveTranslator: M4A finishWriting failed: %@", self.writer.error?.localizedDescription ?? "unknown")
+                    try? FileManager.default.removeItem(at: self.outputURL)
+                }
+                completion(ok)
+            }
+        }
+    }
+}
+
 enum SpokenLanguage: String, CaseIterable {
     case enUS = "en-US"
     case koKR = "ko-KR"
@@ -225,6 +354,7 @@ final class SpeechChannel {
 struct PendingSessionData {
     let baseName: String
     let videoURL: URL?
+    let audioURL: URL?
     let segments: [BilingualSegment]
 }
 
@@ -233,7 +363,7 @@ final class LiveMeetingCaptionService: NSObject {
     var onTranscriptUpdate: ((String, String) -> Void)?
     var onAudioLevels: ((Float, Float) -> Void)? // (sysLevel, micLevel)
     var onPendingSaveDecision: ((PendingSessionData) -> Void)?
-    var onRecordingSaved: ((URL?, URL?, URL?) -> Void)? // (mp4URL, srtURL, mdURL)
+    var onRecordingSaved: ((URL?, URL?, URL?) -> Void)? // (mediaURL, srtURL, mdURL)
     var onError: ((String) -> Void)?
 
     private(set) var isRunning = false
@@ -242,7 +372,11 @@ final class LiveMeetingCaptionService: NSObject {
     var micLanguage: SpokenLanguage = .zhCN
     var targetLanguage: TargetLanguage = .zhCN
     var audioSource: AudioInputSource = .systemAudio
-    var recordVideoEnabled: Bool = false
+    var recordMode: CaptureRecordMode = .subtitleOnly
+    var recordVideoEnabled: Bool {
+        get { recordMode == .videoAndAudio }
+        set { recordMode = newValue ? .videoAndAudio : .subtitleOnly }
+    }
     var recordingScope: RecordingScope = .fullScreen
     var preferredDisplayID: CGDirectDisplayID?
     var excludedWindowNumbers: [CGWindowID] = []
@@ -271,16 +405,18 @@ final class LiveMeetingCaptionService: NSObject {
     }
 
     static var outputDirectory: URL {
-        let movies = FileManager.default.urls(for: .moviesDirectory, in: .userDomainMask).first!
-        let dir = movies.appendingPathComponent("LiveTranslator", isDirectory: true)
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
+        let dir = docs.appendingPathComponent("LiveTranslator", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }
 
     private var scStream: SCStream?
     private var recordingOutput: AnyObject? // SCRecordingOutput on macOS 15+
+    private var audioRecorder: AudioOnlyRecorder?
     private var recordingFinishContinuation: CheckedContinuation<Void, Never>?
     private var currentVideoURL: URL?
+    private var currentAudioURL: URL?
     private var currentBaseName: String = ""
     private var sessionStartDate: Date = Date()
 
@@ -354,9 +490,13 @@ final class LiveMeetingCaptionService: NSObject {
         micChannel = nil
 
         let videoURL = currentVideoURL
+        let audioURL = currentAudioURL
+        let activeAudioRecorder = audioRecorder
         let baseName = currentBaseName
         let savedSegments = segments
         currentVideoURL = nil
+        currentAudioURL = nil
+        audioRecorder = nil
 
         let finishBlock: () -> Void = {
             self.isRecordingVideo = false
@@ -364,16 +504,18 @@ final class LiveMeetingCaptionService: NSObject {
             self.onStatusChange?("已停止", false)
 
             let hasVideo = (videoURL != nil && FileManager.default.fileExists(atPath: videoURL!.path))
+            let hasAudio = (audioURL != nil && FileManager.default.fileExists(atPath: audioURL!.path))
             let hasText = !savedSegments.isEmpty
             let pending = PendingSessionData(
                 baseName: baseName,
                 videoURL: hasVideo ? videoURL : nil,
+                audioURL: hasAudio ? audioURL : nil,
                 segments: savedSegments
             )
 
             if discardImmediately {
-                self.finalizePending(pending, saveVideo: false, saveText: false)
-            } else if hasVideo || hasText {
+                self.finalizePending(pending, saveMedia: false, saveText: false)
+            } else if hasVideo || hasAudio || hasText {
                 self.onPendingSaveDecision?(pending)
             }
         }
@@ -411,22 +553,38 @@ final class LiveMeetingCaptionService: NSObject {
                     try? await stream.stopCapture()
                 }
                 self.recordingOutput = nil
+                if let rec = activeAudioRecorder {
+                    await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                        rec.finish { _ in cont.resume() }
+                    }
+                }
                 await MainActor.run {
                     finishBlock()
                 }
+            }
+        } else if let rec = activeAudioRecorder {
+            rec.finish { _ in
+                DispatchQueue.main.async { finishBlock() }
             }
         } else {
             finishBlock()
         }
     }
 
-    func finalizePending(_ pending: PendingSessionData, saveVideo: Bool, saveText: Bool) {
-        var finalMP4: URL? = nil
+    func finalizePending(_ pending: PendingSessionData, saveMedia: Bool, saveText: Bool) {
+        var finalMedia: URL? = nil
         if let mp4 = pending.videoURL {
-            if saveVideo {
-                finalMP4 = mp4
+            if saveMedia {
+                finalMedia = mp4
             } else {
                 try? FileManager.default.removeItem(at: mp4)
+            }
+        }
+        if let m4a = pending.audioURL {
+            if saveMedia {
+                finalMedia = m4a
+            } else {
+                try? FileManager.default.removeItem(at: m4a)
             }
         }
 
@@ -439,10 +597,10 @@ final class LiveMeetingCaptionService: NSObject {
         }
 
         DispatchQueue.main.async {
-            if finalMP4 == nil && finalSRT == nil && finalMD == nil {
+            if finalMedia == nil && finalSRT == nil && finalMD == nil {
                 self.onStatusChange?("已停止（未保存，已清理临时文件）", false)
             } else {
-                self.onRecordingSaved?(finalMP4, finalSRT, finalMD)
+                self.onRecordingSaved?(finalMedia, finalSRT, finalMD)
             }
         }
     }
@@ -487,6 +645,8 @@ final class LiveMeetingCaptionService: NSObject {
         df.dateFormat = "yyyy-MM-dd_HH-mm-ss"
         currentBaseName = "Meeting_\(df.string(from: sessionStartDate))"
         currentVideoURL = nil
+        currentAudioURL = nil
+        audioRecorder = nil
 
         // Setup Speech channels
         if audioSource == .both || audioSource == .systemAudio {
@@ -527,7 +687,13 @@ final class LiveMeetingCaptionService: NSObject {
 
     private func startScreenCaptureKit() {
         DispatchQueue.main.async {
-            self.onStatusChange?(self.recordVideoEnabled ? "正在启动原生录屏+内外双声捕获…" : "正在启动原生音频捕获…", true)
+            let msg: String
+            switch self.recordMode {
+            case .videoAndAudio: msg = "正在启动原生录屏+内外双声捕获…"
+            case .audioOnly: msg = "正在启动原生纯录音(.m4a)+双语字幕…"
+            case .subtitleOnly: msg = "正在启动原生音频捕获…"
+            }
+            self.onStatusChange?(msg, true)
         }
 
         Task {
@@ -649,8 +815,8 @@ final class LiveMeetingCaptionService: NSObject {
                     try stream.addStreamOutput(self, type: .microphone, sampleHandlerQueue: self.micQueue)
                 }
 
-                // Attach native SCRecordingOutput (H.264 MP4 + System Audio + Mic Audio)
-                if #available(macOS 15.0, *), self.recordVideoEnabled {
+                // Attach native SCRecordingOutput (H.264 MP4) OR native AudioOnlyRecorder (AAC M4A)
+                if #available(macOS 15.0, *), self.recordMode == .videoAndAudio {
                     let mp4URL = Self.outputDirectory.appendingPathComponent("\(self.currentBaseName).mp4")
                     let recConfig = SCRecordingOutputConfiguration()
                     recConfig.outputURL = mp4URL
@@ -662,15 +828,26 @@ final class LiveMeetingCaptionService: NSObject {
                     self.recordingOutput = recOut
                     self.currentVideoURL = mp4URL
                     self.isRecordingVideo = true
+                } else if self.recordMode == .audioOnly {
+                    let m4aURL = Self.outputDirectory.appendingPathComponent("\(self.currentBaseName).m4a")
+                    let recSys = (self.audioSource == .both || self.audioSource == .systemAudio)
+                    let recMic = (self.audioSource == .both || self.audioSource == .microphone)
+                    if let recorder = AudioOnlyRecorder(outputURL: m4aURL, recordSystem: recSys, recordMic: recMic) {
+                        self.audioRecorder = recorder
+                        self.currentAudioURL = m4aURL
+                    }
                 }
 
                 try await stream.startCapture()
                 self.scStream = stream
 
                 let modeText: String
-                if self.recordVideoEnabled {
+                switch self.recordMode {
+                case .videoAndAudio:
                     modeText = "● REC [\(scopeDesc)]（\(self.audioSource.rawValue) + 双语字幕）"
-                } else {
+                case .audioOnly:
+                    modeText = "● REC [仅录音 .m4a]（\(self.audioSource.rawValue) + 双语字幕）"
+                case .subtitleOnly:
                     modeText = "● 实时字幕中（\(self.audioSource.rawValue)）"
                 }
                 await MainActor.run {
@@ -850,11 +1027,13 @@ extension LiveMeetingCaptionService: SCStreamOutput, SCStreamDelegate {
         guard isRunning, CMSampleBufferDataIsReady(sampleBuffer) else { return }
         switch type {
         case .audio:
+            audioRecorder?.append(sampleBuffer, isSystem: true)
             if let result = sysResampler.process(sampleBuffer) {
                 latestSysLevel = max(latestSysLevel, result.level)
                 sysChannel?.append(result.buffer)
             }
         case .microphone:
+            audioRecorder?.append(sampleBuffer, isSystem: false)
             if let result = micResampler.process(sampleBuffer) {
                 latestMicLevel = max(latestMicLevel, result.level)
                 micChannel?.append(result.buffer)

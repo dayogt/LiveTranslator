@@ -27,7 +27,7 @@ A lightweight (~2 MB), 100% native Swift **Universal Binary (Intel `x86_64` + Ap
     2. **Custom Region** (框选区域录制，自动将字幕条居中置于选区底部)
     3. **Single Window Background Recording** (单窗口后台录制，`SCContentFilter(desktopIndependentWindow:)`)
   - **Subtitle Display Modes**: Bilingual (`双语`), Target Only (`仅译文`), Original Only (`仅原文`), plus **Clean Subtitle-Only Hover Mode (`仅显示字幕`)** that auto-hides the toolbar while running.
-  - **Native H.264 MP4 + Bilingual `.srt` & `.md` Export**: Uses `SCRecordingOutput` to record hardware-accelerated `.mp4` and prompts **Save All / Save Bilingual Text Only / Discard** on stop, exporting to `~/Movies/LiveTranslator/`.
+  - **Native H.264 MP4 + AAC M4A Audio-Only + Bilingual `.srt` & `.md` Export**: Uses `SCRecordingOutput` / `AVAssetWriter` to record `.mp4` or `.m4a` and prompts **Save All / Save Bilingual Text Only / Discard** on stop, exporting to `~/Documents/LiveTranslator/`.
 
 ---
 

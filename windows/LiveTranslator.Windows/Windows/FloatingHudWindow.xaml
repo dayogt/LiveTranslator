@@ -1,0 +1,74 @@
+<Window x:Class="LiveTranslator.Windows.Windows.FloatingHudWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="LiveTranslator"
+        Width="560" Height="410"
+        MinWidth="440" MinHeight="310"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        Topmost="True"
+        ShowInTaskbar="False"
+        KeyDown="Window_KeyDown"
+        MouseLeftButtonDown="Window_MouseLeftButtonDown">
+    <Border CornerRadius="14" Background="#EE1A1C22" BorderBrush="#44FFFFFF" BorderThickness="1" Padding="14,10">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="105"/>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+
+            <!-- Header -->
+            <DockPanel Grid.Row="0" Margin="0,0,0,8">
+                <StackPanel Orientation="Horizontal" DockPanel.Dock="Left" VerticalAlignment="Center">
+                    <RadioButton x:Name="TranslateTab" Content="翻译" GroupName="Mode" IsChecked="True" Foreground="White" Margin="0,0,10,0" Checked="ModeTab_Changed"/>
+                    <RadioButton x:Name="WritingTab" Content="纠错润色" GroupName="Mode" Foreground="White" Margin="0,0,12,0" Checked="ModeTab_Changed"/>
+
+                    <ComboBox x:Name="LangCombo" Width="175" DisplayMemberPath="DisplayName" SelectionChanged="LangCombo_SelectionChanged"/>
+                    <ComboBox x:Name="StyleCombo" Width="135" Visibility="Collapsed" DisplayMemberPath="DisplayName" SelectionChanged="StyleCombo_SelectionChanged"/>
+                    <CheckBox x:Name="DiffCheck" Content="对比" IsChecked="True" Visibility="Collapsed" Foreground="#D4D8E0" VerticalAlignment="Center" Margin="8,0,0,0" Click="DiffCheck_Click"/>
+                    <Button x:Name="PolishBtn" Content="润色" Visibility="Collapsed" Padding="10,2" Margin="8,0,0,0" Click="PolishBtn_Click"/>
+                </StackPanel>
+
+                <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <Button x:Name="SettingsBtn" Content="⚙" ToolTip="AI 润色设置 (BYOK)" Width="26" Height="24" Margin="0,0,4,0" Click="SettingsBtn_Click"/>
+                    <Button x:Name="PinBtn" Content="📌" ToolTip="置顶固定窗口" Width="26" Height="24" Margin="0,0,4,0" Click="PinBtn_Click"/>
+                    <Button Content="✕" ToolTip="关闭 (Esc)" Width="26" Height="24" Click="CloseBtn_Click"/>
+                </StackPanel>
+            </DockPanel>
+
+            <!-- Source input -->
+            <TextBox x:Name="SourceBox" Grid.Row="1"
+                     AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"
+                     Background="#262A34" Foreground="#DCE2EC" CaretBrush="White"
+                     BorderBrush="#33FFFFFF" Padding="8" FontSize="13.5"
+                     TextChanged="SourceBox_TextChanged"/>
+
+            <!-- Target output (RichTextBox supports red/green word diff) -->
+            <RichTextBox x:Name="TargetRichBox" Grid.Row="2" Margin="0,8,0,0"
+                         IsReadOnly="True" VerticalScrollBarVisibility="Auto"
+                         Background="#222630" Foreground="White"
+                         BorderBrush="#33FFFFFF" Padding="8" FontSize="14.5"/>
+
+            <!-- Change Notes (Writing mode) -->
+            <TextBox x:Name="NotesBox" Grid.Row="3" Margin="0,6,0,0" MaxHeight="76"
+                     Visibility="Collapsed" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"
+                     Background="#1E293B" Foreground="#CBD5E1" BorderBrush="#333B82F6" Padding="8,5" FontSize="11.5"/>
+
+            <!-- Footer -->
+            <DockPanel Grid.Row="4" Margin="0,8,0,0">
+                <TextBlock x:Name="FooterHint" DockPanel.Dock="Left" VerticalAlignment="Center"
+                           Foreground="#8B94A6" FontSize="11"
+                           Text="Ctrl+Alt+T 划词 · Ctrl+Alt+P 润色 · Ctrl+Enter 执行 · Esc 关闭"/>
+                <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" HorizontalAlignment="Right">
+                    <TextBlock x:Name="EngineBadge" VerticalAlignment="Center" Foreground="#94A3B8" FontSize="11" Margin="0,0,10,0"/>
+                    <Button x:Name="ReplaceBtn" Content="替换原文" Visibility="Collapsed" Padding="10,3" Margin="0,0,6,0" Click="ReplaceBtn_Click"/>
+                    <Button x:Name="CopyBtn" Content="复制" Padding="12,3" Click="CopyBtn_Click"/>
+                </StackPanel>
+            </DockPanel>
+        </Grid>
+    </Border>
+</Window>

@@ -1,0 +1,54 @@
+<Window x:Class="LiveTranslator.Windows.Windows.AiSettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="AI 写作润色设置 (BYOK)"
+        Width="490" Height="320"
+        WindowStartupLocation="CenterScreen"
+        ResizeMode="NoResize"
+        Topmost="True"
+        Background="#1E2028" Foreground="White">
+    <Grid Margin="18">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <TextBlock TextWrapping="Wrap" Foreground="#B8BEC9" FontSize="12" Margin="0,0,0,12"
+                   Text="不配置 API Key 时默认使用免费 LanguageTool 拼写语法纠错。配置 DeepSeek / Gemini / OpenAI / 本地 Ollama 后，即可解锁商务邮件、地道自然等 5 种 AI 深度润色。"/>
+
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="95"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="34"/>
+                <RowDefinition Height="34"/>
+                <RowDefinition Height="34"/>
+                <RowDefinition Height="34"/>
+            </Grid.RowDefinitions>
+
+            <TextBlock Grid.Row="0" Grid.Column="0" Text="服务商预设：" VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,8,0"/>
+            <ComboBox x:Name="ProviderCombo" Grid.Row="0" Grid.Column="1" VerticalAlignment="Center" DisplayMemberPath="DisplayName" SelectionChanged="ProviderCombo_SelectionChanged"/>
+
+            <TextBlock Grid.Row="1" Grid.Column="0" Text="API 地址：" VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,8,0"/>
+            <TextBox x:Name="BaseUrlBox" Grid.Row="1" Grid.Column="1" VerticalAlignment="Center" Padding="6,4" Background="#2A2E39" Foreground="White" BorderBrush="#44FFFFFF"/>
+
+            <TextBlock Grid.Row="2" Grid.Column="0" Text="模型名称：" VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,8,0"/>
+            <TextBox x:Name="ModelBox" Grid.Row="2" Grid.Column="1" VerticalAlignment="Center" Padding="6,4" Background="#2A2E39" Foreground="White" BorderBrush="#44FFFFFF"/>
+
+            <TextBlock Grid.Row="3" Grid.Column="0" Text="API Key：" VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,8,0"/>
+            <PasswordBox x:Name="ApiKeyBox" Grid.Row="3" Grid.Column="1" VerticalAlignment="Center" Padding="6,4" Background="#2A2E39" Foreground="White" BorderBrush="#44FFFFFF"/>
+        </Grid>
+
+        <TextBlock x:Name="StatusText" Grid.Row="2" Margin="0,8,0,10" FontSize="11.5" Foreground="#94A3B8" TextWrapping="Wrap"/>
+
+        <DockPanel Grid.Row="3" LastChildFill="False">
+            <Button Content="清除 Key (免费模式)" DockPanel.Dock="Left" Padding="10,5" Click="Clear_Click"/>
+            <Button Content="保存" DockPanel.Dock="Right" Padding="16,5" Margin="8,0,0,0" IsDefault="True" Click="Save_Click"/>
+            <Button x:Name="TestBtn" Content="测试连接" DockPanel.Dock="Right" Padding="12,5" Click="Test_Click"/>
+        </DockPanel>
+    </Grid>
+</Window>

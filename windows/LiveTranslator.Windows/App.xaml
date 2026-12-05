@@ -1,0 +1,11 @@
+<Application x:Class="LiveTranslator.Windows.App"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             ShutdownMode="OnExplicitShutdown">
+    <Application.Resources>
+        <SolidColorBrush x:Key="HudBackgroundBrush" Color="#EE1A1C22"/>
+        <SolidColorBrush x:Key="HudCardBrush" Color="#CC262A34"/>
+        <SolidColorBrush x:Key="HudBorderBrush" Color="#44FFFFFF"/>
+        <SolidColorBrush x:Key="HudAccentBrush" Color="#FF3B82F6"/>
+    </Application.Resources>
+</Application>

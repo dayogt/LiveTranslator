@@ -23,7 +23,7 @@ final class SubtitleOverlayController: NSObject {
     private let displayModePopup = NSPopUpButton(frame: .zero, pullsDown: false)
 
     private let scopeButton = NSButton()
-    private let recordCheckbox = NSButton(checkboxWithTitle: "录视频(.mp4)", target: nil, action: nil)
+    private let recordModePopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let burnSubtitleCheckbox = NSButton(checkboxWithTitle: "字幕录进视频", target: nil, action: nil)
     private let toggleButton = NSButton()
     private let folderButton = NSButton()
@@ -112,7 +112,8 @@ final class SubtitleOverlayController: NSObject {
         controlPanel.standardWindowButton(.miniaturizeButton)?.isHidden = true
         controlPanel.standardWindowButton(.zoomButton)?.isHidden = true
 
-        // Pure Subtitle Bar: clean floating text only
+        // Pure Subtitle Bar: clean floating text only (always dark translucent for high-contrast subtitles)
+        subtitlePanel.appearance = NSAppearance(named: .darkAqua)
         subtitlePanel.titleVisibility = .hidden
         subtitlePanel.titlebarAppearsTransparent = true
         subtitlePanel.isMovableByWindowBackground = true
@@ -129,14 +130,17 @@ final class SubtitleOverlayController: NSObject {
     }
 
     private func setupControlUI() {
-        let container = NSView(frame: controlPanel.contentView!.bounds)
+        // Adaptive native frosted glass: crisp light appearance in Light Mode, dark in Dark Mode
+        let container = NSVisualEffectView(frame: controlPanel.contentView!.bounds)
         container.autoresizingMask = [.width, .height]
+        container.material = .popover
+        container.blendingMode = .behindWindow
+        container.state = .active
         container.wantsLayer = true
-        container.layer?.backgroundColor = NSColor(calibratedWhite: 0.10, alpha: 0.90).cgColor
         container.layer?.cornerRadius = 12
         container.layer?.masksToBounds = true
         container.layer?.borderWidth = 0.8
-        container.layer?.borderColor = NSColor.white.withAlphaComponent(0.22).cgColor
+        container.layer?.borderColor = NSColor.separatorColor.withAlphaComponent(0.6).cgColor
         controlPanel.contentView = container
 
         // Row 1: Audio Source + Spoken -> Target + Display Mode + Close
@@ -162,7 +166,7 @@ final class SubtitleOverlayController: NSObject {
         spokenPopup.target = self
         spokenPopup.action = #selector(didChangeSpokenLang(_:))
 
-        arrowLabel.textColor = NSColor.white.withAlphaComponent(0.65)
+        arrowLabel.textColor = .secondaryLabelColor
         arrowLabel.font = NSFont.systemFont(ofSize: 12, weight: .semibold)
 
         targetPopup.controlSize = .small
@@ -190,7 +194,7 @@ final class SubtitleOverlayController: NSObject {
         closeButton.bezelStyle = .texturedRounded
         closeButton.isBordered = false
         closeButton.image = NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: "Close")
-        closeButton.contentTintColor = NSColor.white.withAlphaComponent(0.75)
+        closeButton.contentTintColor = .secondaryLabelColor
         closeButton.target = self
         closeButton.action = #selector(didTapClose)
 
@@ -202,22 +206,21 @@ final class SubtitleOverlayController: NSObject {
         scopeButton.target = self
         scopeButton.action = #selector(didTapScopeButton(_:))
 
-        recordCheckbox.controlSize = .small
-        recordCheckbox.state = .off
-        recordCheckbox.attributedTitle = NSAttributedString(
-            string: "录视频(.mp4)",
-            attributes: [.foregroundColor: NSColor.white, .font: NSFont.systemFont(ofSize: 11, weight: .medium)]
-        )
-        recordCheckbox.target = self
-        recordCheckbox.action = #selector(didToggleRecordVideo)
-        service.recordVideoEnabled = false
+        recordModePopup.controlSize = .small
+        recordModePopup.font = NSFont.systemFont(ofSize: 11, weight: .medium)
+        for mode in CaptureRecordMode.allCases {
+            recordModePopup.addItem(withTitle: mode.rawValue)
+            recordModePopup.lastItem?.representedObject = mode.rawValue
+        }
+        recordModePopup.selectItem(at: 0)
+        recordModePopup.target = self
+        recordModePopup.action = #selector(didChangeRecordMode(_:))
+        service.recordMode = .subtitleOnly
 
         burnSubtitleCheckbox.controlSize = .small
         burnSubtitleCheckbox.state = .on
-        burnSubtitleCheckbox.attributedTitle = NSAttributedString(
-            string: "字幕录进视频",
-            attributes: [.foregroundColor: NSColor.white, .font: NSFont.systemFont(ofSize: 11, weight: .medium)]
-        )
+        burnSubtitleCheckbox.title = "字幕录进视频"
+        burnSubtitleCheckbox.font = NSFont.systemFont(ofSize: 11, weight: .medium)
         burnSubtitleCheckbox.toolTip = "勾选=纯净字幕条录进MP4；取消=仅屏幕可见，MP4无字幕（仅存外挂.srt）"
         burnSubtitleCheckbox.target = self
         burnSubtitleCheckbox.action = #selector(didToggleBurnSubtitle)
@@ -234,7 +237,7 @@ final class SubtitleOverlayController: NSObject {
         folderButton.bezelStyle = .rounded
         folderButton.controlSize = .small
         folderButton.font = NSFont.systemFont(ofSize: 11, weight: .regular)
-        folderButton.toolTip = "打开 ~/Movies/LiveTranslator"
+        folderButton.toolTip = "打开 ~/Documents/LiveTranslator"
         folderButton.target = self
         folderButton.action = #selector(didTapOpenFolder)
 
@@ -247,14 +250,14 @@ final class SubtitleOverlayController: NSObject {
 
         // Row 3: Status + Live Audio VU Meters
         statusLabel.font = NSFont.systemFont(ofSize: 10.5, weight: .medium)
-        statusLabel.textColor = NSColor.systemGreen.withAlphaComponent(0.92)
+        statusLabel.textColor = .secondaryLabelColor
 
         configureMeter(sysMeter)
         configureMeter(micMeter)
         sysMeterLabel.font = NSFont.systemFont(ofSize: 10, weight: .medium)
-        sysMeterLabel.textColor = NSColor.white.withAlphaComponent(0.65)
+        sysMeterLabel.textColor = .secondaryLabelColor
         micMeterLabel.font = NSFont.systemFont(ofSize: 10, weight: .medium)
-        micMeterLabel.textColor = NSColor.white.withAlphaComponent(0.65)
+        micMeterLabel.textColor = .secondaryLabelColor
 
         let row1 = NSStackView(views: [
             sourcePopup, spokenPopup, arrowLabel, targetPopup, displayModePopup, NSView(), closeButton
@@ -264,7 +267,7 @@ final class SubtitleOverlayController: NSObject {
         row1.spacing = 6
 
         let row2 = NSStackView(views: [
-            scopeButton, recordCheckbox, burnSubtitleCheckbox, NSView(), toggleButton, folderButton, copyButton
+            recordModePopup, scopeButton, burnSubtitleCheckbox, NSView(), toggleButton, folderButton, copyButton
         ])
         row2.orientation = .horizontal
         row2.alignment = .centerY
@@ -358,12 +361,20 @@ final class SubtitleOverlayController: NSObject {
         service.onStatusChange = { [weak self] text, running in
             guard let self = self else { return }
             self.statusLabel.stringValue = text
+            let isRec = (self.service.recordMode != .subtitleOnly)
             self.statusLabel.textColor = running
-                ? (self.service.recordVideoEnabled ? .systemRed : .systemGreen)
-                : NSColor.white.withAlphaComponent(0.70)
-            self.toggleButton.title = running ? "⏹ 停止" : (self.service.recordVideoEnabled ? "● 开始录制/翻译" : "▶ 开始实时字幕")
-            self.recordCheckbox.isEnabled = !running
-            self.scopeButton.isEnabled = !running
+                ? (isRec ? .systemRed : .systemGreen)
+                : .secondaryLabelColor
+            if running {
+                self.toggleButton.title = "⏹ 停止"
+            } else {
+                self.selectRecordMode(self.service.recordMode)
+            }
+            self.recordModePopup.isEnabled = !running
+            if running {
+                self.scopeButton.isEnabled = false
+                self.burnSubtitleCheckbox.isEnabled = false
+            }
             if !running {
                 self.hideBorderWindow()
             }
@@ -394,7 +405,7 @@ final class SubtitleOverlayController: NSObject {
             if let srt = srtURL { saved.append(srt.lastPathComponent) }
             if let md = mdURL { saved.append(md.lastPathComponent) }
             if !saved.isEmpty {
-                self.statusLabel.stringValue = "✓ 已保存到 ~/Movies/LiveTranslator/：" + saved.joined(separator: " + ")
+                self.statusLabel.stringValue = "✓ 已保存到 ~/Documents/LiveTranslator/：" + saved.joined(separator: " + ")
                 self.statusLabel.textColor = .systemGreen
             }
         }
@@ -404,9 +415,8 @@ final class SubtitleOverlayController: NSObject {
             self.hideBorderWindow()
             self.statusLabel.stringValue = "⚠️ \(err)"
             self.statusLabel.textColor = .systemOrange
-            self.toggleButton.title = self.service.recordVideoEnabled ? "● 开始录制/翻译" : "▶ 开始实时字幕"
-            self.recordCheckbox.isEnabled = true
-            self.scopeButton.isEnabled = true
+            self.recordModePopup.isEnabled = true
+            self.selectRecordMode(self.service.recordMode)
         }
     }
 
@@ -539,14 +549,10 @@ final class SubtitleOverlayController: NSObject {
                 self.service.preferredDisplayID = dispID
 
                 // Auto-enable MP4 recording when user explicitly drags a capture region
-                self.recordCheckbox.state = .on
-                self.service.recordVideoEnabled = true
-                if !self.service.isRunning {
-                    self.toggleButton.title = "● 开始录制/翻译"
-                }
+                self.selectRecordMode(.videoAndAudio)
 
                 self.scopeButton.title = "范围: \(Int(rect.width))×\(Int(rect.height)) ▾"
-                self.statusLabel.stringValue = "已框选区域 \(Int(rect.width))×\(Int(rect.height))（已自动勾选录视频），点「开始录制/翻译」即可"
+                self.statusLabel.stringValue = "已框选区域 \(Int(rect.width))×\(Int(rect.height))（已自动切换录视频），点「开始录制/翻译」即可"
 
                 // Place Control Bar cleanly at the top-center of the EXACT screen where the user dragged!
                 let vf = screen.visibleFrame
@@ -580,6 +586,7 @@ final class SubtitleOverlayController: NSObject {
         currentRegionRect = nil
         hideBorderWindow()
         service.recordingScope = .singleWindow(windowID: win.windowID, title: win.displayLabel)
+        selectRecordMode(.videoAndAudio)
         let short = win.appName.count > 10 ? String(win.appName.prefix(10)) + "…" : win.appName
         scopeButton.title = "窗口: \(short) ▾"
         statusLabel.stringValue = "已选单窗口后台录制：\(win.displayLabel)"
@@ -619,10 +626,30 @@ final class SubtitleOverlayController: NSObject {
         syncExcludedWindows()
     }
 
-    @objc private func didToggleRecordVideo() {
-        service.recordVideoEnabled = (recordCheckbox.state == .on)
+    private func selectRecordMode(_ mode: CaptureRecordMode) {
+        service.recordMode = mode
+        if let idx = CaptureRecordMode.allCases.firstIndex(of: mode) {
+            recordModePopup.selectItem(at: idx)
+        }
+        let isVideo = (mode == .videoAndAudio)
+        scopeButton.isEnabled = isVideo
+        burnSubtitleCheckbox.isEnabled = isVideo
         if !service.isRunning {
-            toggleButton.title = service.recordVideoEnabled ? "● 开始录制/翻译" : "▶ 开始实时字幕"
+            switch mode {
+            case .subtitleOnly: toggleButton.title = "▶ 开始实时字幕"
+            case .audioOnly: toggleButton.title = "● 开始录音/翻译"
+            case .videoAndAudio: toggleButton.title = "● 开始录制/翻译"
+            }
+        }
+    }
+
+    @objc private func didChangeRecordMode(_ sender: NSPopUpButton) {
+        guard let raw = sender.selectedItem?.representedObject as? String,
+              let mode = CaptureRecordMode(rawValue: raw) else { return }
+        selectRecordMode(mode)
+        if mode == .audioOnly {
+            hideBorderWindow()
+            statusLabel.stringValue = "已切换为「仅录音 (.m4a)」：不录画面、超低占用，同时生成实时双语字幕"
         }
     }
 
@@ -701,18 +728,29 @@ final class SubtitleOverlayController: NSObject {
             }
             parts.append("• 视频录像：\(mp4.lastPathComponent)（\(sizeMB)）")
         }
+        if let m4a = pending.audioURL {
+            let sizeMB: String
+            if let attrs = try? FileManager.default.attributesOfItem(atPath: m4a.path),
+               let bytes = attrs[.size] as? Int64 {
+                sizeMB = String(format: "%.2f MB", Double(bytes) / 1_048_576.0)
+            } else {
+                sizeMB = "M4A"
+            }
+            parts.append("• 纯录音文件：\(m4a.lastPathComponent)（\(sizeMB)）")
+        }
         if !pending.segments.isEmpty {
             parts.append("• 双语字幕与文本：共 \(pending.segments.count) 条（.srt + .md）")
         }
-        parts.append("\n保存位置：~/Movies/LiveTranslator/")
+        parts.append("\n保存位置：~/Documents/LiveTranslator/")
         alert.informativeText = parts.joined(separator: "\n")
 
-        let hasVideo = (pending.videoURL != nil)
+        let hasMedia = (pending.videoURL != nil || pending.audioURL != nil)
+        let mediaWord = (pending.audioURL != nil && pending.videoURL == nil) ? "录音" : "视频"
         let hasText = !pending.segments.isEmpty
 
-        if hasVideo && hasText {
-            alert.addButton(withTitle: "全部保存（视频+双语文本）")
-            alert.addButton(withTitle: "仅保存双语文本（删视频）")
+        if hasMedia && hasText {
+            alert.addButton(withTitle: "全部保存（\(mediaWord)+双语文本）")
+            alert.addButton(withTitle: "仅保存双语文本（删\(mediaWord)）")
             alert.addButton(withTitle: "不保存（丢弃）")
         } else {
             alert.addButton(withTitle: "保存")
@@ -722,20 +760,20 @@ final class SubtitleOverlayController: NSObject {
         NSApp.activate(ignoringOtherApps: true)
         let response = alert.runModal()
 
-        if hasVideo && hasText {
+        if hasMedia && hasText {
             switch response {
             case .alertFirstButtonReturn:
-                service.finalizePending(pending, saveVideo: true, saveText: true)
+                service.finalizePending(pending, saveMedia: true, saveText: true)
             case .alertSecondButtonReturn:
-                service.finalizePending(pending, saveVideo: false, saveText: true)
+                service.finalizePending(pending, saveMedia: false, saveText: true)
             default:
-                service.finalizePending(pending, saveVideo: false, saveText: false)
+                service.finalizePending(pending, saveMedia: false, saveText: false)
             }
         } else {
             if response == .alertFirstButtonReturn {
-                service.finalizePending(pending, saveVideo: hasVideo, saveText: hasText)
+                service.finalizePending(pending, saveMedia: hasMedia, saveText: hasText)
             } else {
-                service.finalizePending(pending, saveVideo: false, saveText: false)
+                service.finalizePending(pending, saveMedia: false, saveText: false)
             }
         }
     }
